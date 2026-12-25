@@ -48,15 +48,24 @@ fi
 
 echo "LLAMA_SERVER_BIN = ${LLAMA_SERVER_BIN}"
 
+# Prune cache
+echo "Pruning cache ..."
+sync
+echo 3 | sudo tee /proc/sys/vm/drop_caches
+
+# Start the server
 "${LLAMA_SERVER_BIN}" \
 	--models-preset "$SCRIPT_DIR/launchers/mistral-5-nemochonk/${preset}.ini" \
 	--host 0.0.0.0 \
 	--port "${PORT}" \
 	--models-max 1 \
+	--parallel 2 \
+	--kv-unified \
+	--kv-unified-per-slot 262144 \
+	--cache-ram 4096 \
 	--flash-attn on \
 	--cont-batching \
 	--jinja \
-	--chat-template-file "${SCRIPT_DIR}/launchers/mistral-5-nemochonk/nemochonk_tools.jinja" \
 	--reasoning-preserve \
 	--gpu-layers all \
 	--gpu-layers-draft all \

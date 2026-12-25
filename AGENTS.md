@@ -13,7 +13,8 @@ them.
 | [`launchers/qwen3.6-mtp/docs/qwen3.6-recommendations.md`](launchers/qwen3.6-mtp/docs/qwen3.6-recommendations.md) | Developers | Cached official Qwen3.6 recommended settings from HuggingFace |
 | [`launchers/qwen3.8-mtp/README.md`](launchers/qwen3.8-mtp/README.md) | Developers | Qwen3.8 catalog preset memory: config values, per-mode settings |
 | [`launchers/inkling-2-mini/README.md`](launchers/inkling-2-mini/README.md) | Developers | Inkling 2 Mini catalog memory: binary, DSpark, paths |
-| [`launchers/mistral-5-nemochonk/README.md`](launchers/mistral-5-nemochonk/README.md) | Developers | Mistral 5 NemoChonk catalog memory: custom template, MTP, paths |
+| [`launchers/mistral-5-nemochonk/README.md`](launchers/mistral-5-nemochonk/README.md) | Developers | Mistral 5 NemoChonk catalog memory: built-in template, MTP draft-mtp n-max=1, paths |
+| [`launchers/mistral-5-nemochonk/benchmark-report.md`](launchers/mistral-5-nemochonk/benchmark-report.md) | Developers | Mistral 5 NemoChonk decode and prompt speed measurements |
 | [`launchers/qwen-hybrid/qwen-hybrid-catalog.ini`](launchers/qwen-hybrid/qwen-hybrid-catalog.ini) | Developers | Hybrid catalog: combined Qwen3.6 + Qwen3.8 presets + base defaults |
 | [`.markdownlint.json`](.markdownlint.json) | All developers | Markdown lint config: line length 120, compact style, allowed `<br/>` |
 
@@ -58,9 +59,9 @@ llama-server-launcher/
 │   │   └── inkling-2-mini-catalog.ini # Two presets: UD-Q8_K_XL and UD-Q4_K_XL
 │   │
 │   └── mistral-5-nemochonk/
-│       ├── README.md          # Dev memory: custom template, MTP, paths
+│       ├── README.md          # Dev memory: built-in template, MTP, paths
+│       ├── benchmark-report.md # Decode and prompt speed measurements
 │       ├── mistral-5-nemochonk-catalog.ini # One UD-Q4_K_XL preset + base defaults
-│       ├── nemochonk_tools.jinja # Vendored custom chat template (NielsRogge)
 │       └── .env.launcher      # Sources base .env.launcher, overrides LLAMA_SERVER_BIN (b13465 build)
 ```
 
@@ -81,7 +82,7 @@ This is a shell/INI configuration project. The project has no test suite. `compi
 | `./launcher-qwen-hybrid.sh` | Start hybrid Qwen3.6+Qwen3.8 server on port 8888 (two presets, one server) |
 | `./launcher-qwen3.5-122b-a10b.sh` | Start Qwen3.5-122B-A10B MTP server on port 8081 (no INI, CLI flags only) |
 | `./launcher-inkling-2-mini.sh` | Start Inkling 2 Mini server on port 8888 (two presets, one load at a time) |
-| `./launcher-mistral-5-nemochonk.sh` | Start Mistral 5 NemoChonk UD-Q4_K_XL server on port 8890 (custom template) |
+| `./launcher-mistral-5-nemochonk.sh` | Start Mistral 5 NemoChonk UD-Q4_K_XL server on port 8890 (built-in template, MTP draft-mtp n-max=1) |
 | `bash compiler.sh` | Build llama.cpp from source on DGX Spark (default `b13465`, first tag with NemoChonk support) |
 | `LLAMA_CPP_TAG=vX.Y.Z bash compiler.sh` | Build a specific llama.cpp version |
 
@@ -101,9 +102,9 @@ This is a shell/INI configuration project. The project has no test suite. `compi
   machines. Before you deploy on another machine, update all `model` and `mmproj` paths in the INI files.
 - Each launcher writes logs to `/tmp/YYYY-MM-DD-llama-<name>/<preset>.log`. The Qwen3.5-122B launcher writes
   `qwen3.5-122b.log` instead of a preset name.
-- The Qwen3.6, Qwen3.8, hybrid, and Mistral launchers set `--device CUDA0` and `--spec-draft-device CUDA0`. The
-  Qwen3.5-122B and Inkling launchers set `--device CUDA0` only. Before you change the GPU, update the `--device`
-  flags in the launcher scripts.
+- The Qwen3.6, Qwen3.8, and hybrid launchers set `--device CUDA0` and `--spec-draft-device CUDA0`. The
+  Qwen3.5-122B and Inkling launchers set `--device CUDA0` only. Mistral sets both `--device CUDA0`
+  and `--spec-draft-device CUDA0`. Before you change the GPU, update the `--device` flags in the launcher scripts.
 - The Qwen3.6, Qwen3.8, hybrid, and Mistral launchers include `--image-min-tokens 1024` for vision support. The
   Inkling and Qwen3.5-122B launchers do not.
 
@@ -192,8 +193,9 @@ Section names follow the pattern `[unsloth/<model-name>]` for MTP models.
 
 - `alias` field defines the model name exposed via the API.
 - `model` and `mmproj` paths are absolute. For in-file MTP models (Qwen3.6, Qwen3.8, hybrid), do not use
-  `model-draft`. The MTP head ships inside the main GGUF. Mistral 5 NemoChonk and Inkling 2 Mini set `model-draft`
-  because their drafters ship as separate files.
+  `model-draft`. The MTP head ships inside the main GGUF. Inkling 2 Mini sets `model-draft` because
+  its drafter ships as a separate file. Mistral 5 NemoChonk also uses a separate-file drafter
+  (`model-draft`, `spec-type = draft-mtp`, `spec-draft-n-max = 1`).
 - Inkling 2 Mini uses `spec-type = draft-dspark` and `spec-draft-n-max = 2`. Do not set `draft-mtp`.
   The root `Q8_0` drafter uses depth 2. `Mainline_Support` uses depth 3.
 
@@ -283,12 +285,13 @@ Verified against `launchers/inkling-2-mini/inkling-2-mini-catalog.ini`:
 
 Verified against `launchers/mistral-5-nemochonk/mistral-5-nemochonk-catalog.ini`:
 
-- **Base `[ * ]` defaults:** `ctx-size=262144`, `cache-type-k=q8_0`, `cache-type-v=q8_0`, `temperature=1.0`,
+- **Base `[ * ]` defaults:** `ctx-size=524288` (unified KV pool, two parallel slots capped at
+  262144 tokens each via `--kv-unified-per-slot`), `cache-type-k=q8_0`, `cache-type-v=q8_0`, `temperature=1.0`,
   `top-p=1.0`, `top-k=0`, `min-p=0.005`, `chat-template-kwargs={"reasoning_effort": "high"}`,
-  `spec-type=draft-mtp`, `model-draft=mtp-NemoChonk-Nano-95B-A7B-Preview-Q8_0.gguf`,
-  `spec-draft-n-max=1`, `spec-draft-n-ubatch=64`, tuned on build b13642
-  ([FlorinAndrei gist](https://gist.github.com/FlorinAndrei/9b88c2da3ad984999b54678fd8a13425),
-  83–92 tok/s vs 78–82 without the draft). The MTP head is a separate Q8_0 GGUF, not in-file.
+  `spec-type=draft-mtp`, `model-draft` (separate Q8_0 file), `spec-draft-n-max=1`,
+  `spec-draft-n-ubatch=64`. The catalog tunes those values on build `b13642`. MTP was dropped 2026-12-25 to measure
+  plain decode speed and restored with the 524288-token unified KV pool, per-slot cap 262144. See the acceptance
+  capture in `launchers/mistral-5-nemochonk/README.md`.
 - **UD-Q4_K_XL preset (`unsloth/NemoChonk-Nano-95B-A7B-Preview-UD-Q4_K_XL`):** The alias is
   `mistral-5-nano`. The model is the first shard under `UD-Q4_K_XL/` (2 shards, 53.38 GB).
   `mmproj` is `mmproj-F16.gguf`.
@@ -296,20 +299,22 @@ Verified against `launchers/mistral-5-nemochonk/mistral-5-nemochonk-catalog.ini`
   Do not use the HF cache snapshot layout.
 - The launcher sources `launchers/mistral-5-nemochonk/.env.launcher`. That file sources the base `.env.launcher`
   and overrides `LLAMA_SERVER_BIN` with the `2026-12-24-b13465` build (mainline, no pinned sibling).
-  The launcher binds port 8890. The launcher does not stop other processes. The launcher uses `--models-max 1`.
-  When any required file is missing, the launcher downloads the preset files with `hf download`.
+  The launcher binds port 8890. The launcher does not stop other processes. The launcher uses `--models-max 1`,
+  `--parallel 2`, `--kv-unified`, `--kv-unified-per-slot 262144`, and `--cache-ram 4096`
+  (unified memory, not host RAM). No `--fit*` flags: `--gpu-layers all`
+  and `--ctx-size` are explicit, so `--fit` would not override them.
+  When any required file is missing, the launcher downloads the preset files, including the MTP drafter file, with
+  `hf download`. Before it starts the server, the launcher clears the system page cache with `sudo`, so a run needs
+  sudo access.
 - GPU offload is set in `launcher-mistral-5-nemochonk.sh`, not in the INI. The script also passes
-  `--jinja --chat-template-file <SCRIPT_DIR>/launchers/mistral-5-nemochonk/nemochonk_tools.jinja
-  --reasoning-preserve --gpu-layers all --gpu-layers-draft all --device CUDA0
-  --spec-draft-device CUDA0 --image-min-tokens 1024`.
-  The template path is resolved from `SCRIPT_DIR`, not from the INI. Preset paths are not resolved relative to the INI.
-  The vendored template is NielsRogge's `nemochonk_tools.jinja` (upstream git blob
-  `f4c215fee55d575c85f5ae2bf343b1cfb6306db1`). The repo patches the template locally so it emits `[THINK]…[/THINK]`
-  from `message['reasoning_content']` in the assistant branch (patched blob
-  `a4b6bd23b0cf313d54dbc183951bd6eb3ff4fc03`). Upstream drops `reasoning_content`. Upstream makes
-  `--reasoning-preserve` a no-op. Keep the patch. Do not re-vendor over it.
+  `--jinja --reasoning-preserve --gpu-layers all --gpu-layers-draft all --device CUDA0`
+  `--spec-draft-device CUDA0 --image-min-tokens 1024`.
+  No `--chat-template-file`: the GGUF's
+  built-in template is used. It emits `[THINK]…[/THINK]` from `message['reasoning_content']` and
+  reads `reasoning_effort` via `chat-template-kwargs`, so `--reasoning-preserve` re-emits prior
+  reasoning on each turn (llama.cpp equivalent of vLLM `preserve_thinking=True`). The vendored
+  `nemochonk_tools.jinja` override (NielsRogge `harbor-hf-jobs`) was dropped: it stripped
+  `reasoning_content` from history, biasing llama.cpp benchmarks vs vLLM. See Unsloth's
+  [HF Local LLM Leaderboard Incorrect
+  Benchmarking](https://unsloth.ai/docs/models/mistral-5-nemochonk#hf-local-llm-leaderboard-incorrect-benchmarking).
 - Do not set `reasoning = on/off` in this catalog. Reasoning effort goes through `chat-template-kwargs`.
-  The patched template and `--reasoning-preserve` re-emit prior `reasoning_content` as `[THINK]` on each turn.
-  Daniel Han and Niels Rogge corrected the reasoning-dropped-each-turn overthinking on 24 Dec 2026.
-  The Q8_0 MTP drafter requires a build with NemoChonk `draft-mtp` support. If the DGX build refuses the drafter, remove
-  the four spec keys from the INI and the two draft flags from the launcher.

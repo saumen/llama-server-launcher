@@ -52,7 +52,7 @@ Run one of the launcher scripts below to start `llama-server` with pre-configure
 | `./launcher-qwen-hybrid.sh` | Hybrid — Qwen3.6 + Qwen3.8 in one server (two presets) | 8888 |
 | `./launcher-qwen3.5-122b-a10b.sh` | Qwen3.5-122B-A10B MTP — NT preset (Q4_K_XL quantization) | 8081 |
 | `./launcher-inkling-2-mini.sh` | Inkling 2 Mini — UD-Q8_K_XL and UD-Q4_K_XL presets | 8888 |
-| `./launcher-mistral-5-nemochonk.sh` | Mistral 5 Nano (NemoChonk 95B) — UD-Q4_K_XL preset, custom tool template | 8890 |
+| `./launcher-mistral-5-nemochonk.sh` | Mistral 5 Nano (NemoChonk 95B) — UD-Q4_K_XL preset, built-in template | 8890 |
 
 The Qwen3.6, Qwen3.8, hybrid, Inkling, and Mistral 5 NemoChonk launchers load settings from an INI preset catalog.
 The Qwen3.5-122B launcher passes all settings as command-line flags instead.
@@ -60,8 +60,8 @@ All six launchers bind `0.0.0.0`, use flash attention, continuous batching, the 
   offload.
 The five INI launchers emit Prometheus metrics (`--metrics`). The Qwen3.5-122B launcher does not.
 Four launchers pass `--image-min-tokens 1024`: Qwen3.6, Qwen3.8, hybrid, and Mistral 5 NemoChonk.
-The NemoChonk launcher also passes `--reasoning-preserve` and a custom `--chat-template-file` (vendored
-  `nemochonk_tools.jinja`).
+The NemoChonk launcher also passes `--reasoning-preserve` with the GGUF's built-in template
+  (`--jinja`, no `--chat-template-file`).
 See the NemoChonk section below. Logs go to `/tmp/YYYY-MM-DD-llama-<model>/<name>.log`.
 
 ## Expected Workspace Structure
@@ -102,8 +102,8 @@ llama-server-launcher/
 │   │
 │   └── mistral-5-nemochonk/
 │       ├── mistral-5-nemochonk-catalog.ini  # Single UD-Q4_K_XL preset
-│       ├── nemochonk_tools.jinja  # Vendored custom chat template (NielsRogge)
-│       ├── README.md              # Dev memory: template, MTP, paths
+│       ├── README.md              # Dev memory: built-in template, MTP, paths
+│       ├── benchmark-report.md     # Decode and prompt speed measurements
 │       └── .env.launcher          # Sources base .env.launcher, overrides LLAMA_SERVER_BIN (b13465 build)
 ```
 
@@ -198,17 +198,20 @@ set via `chat-template-kwargs` in the catalog, not via `reasoning`.
 | --- | --- | --- |
 | UD-Q4_K_XL | `mistral-5-nano` | UD-Q4_K_XL (2 shards) |
 
-The launcher passes `--reasoning-preserve` and a custom `--chat-template-file`. The file is the vendored
-`launchers/mistral-5-nemochonk/nemochonk_tools.jinja`. NielsRogge wrote the tool-aware template.
-The repo patches the template locally so it emits `[THINK]…[/THINK]` from `reasoning_content`.
-The upstream version drops `reasoning_content`. The upstream version makes `--reasoning-preserve` a no-op.
-See the dev README. MTP speculation uses the separate Q8_0 drafter
-(`mtp-NemoChonk-Nano-95B-A7B-Preview-Q8_0.gguf`). The catalog sets `spec-type=draft-mtp` and `spec-draft-n-max=1`.
+The launcher uses the GGUF's built-in template (`--jinja --reasoning-preserve`, no
+`--chat-template-file`). The built-in template emits `[THINK]…[/THINK]` from
+`reasoning_content` and reads `reasoning_effort` via `chat-template-kwargs`. The vendored
+`nemochonk_tools.jinja` override stripped `reasoning_content` from history and was dropped.
+See the dev README. The launcher restores MTP speculative decoding. The catalog sets `spec-type = draft-mtp` with
+`spec-draft-n-max = 1` and `spec-draft-n-ubatch = 64`. The MTP head ships as a separate Q8_0 drafter file, not inside
+the main GGUF. The launcher sets `--gpu-layers-draft all` and `--spec-draft-device CUDA0` so the drafter runs on the
+GPU. The catalog uses a unified KV pool of 524288 tokens with `--parallel 2` and a per-slot cap of 262144 tokens.
+Before it starts the server, the launcher clears the system page cache with `sudo`.
 The script sources only `launchers/mistral-5-nemochonk/.env.launcher`. That file sources the base `.env.launcher`.
 The file overrides `LLAMA_SERVER_BIN` with the `2026-12-24-b13465` build (mainline).
-When any required file is missing, the script downloads the model files with `hf download`. The script does not stop
-  other servers.
-Download steps and template provenance are in
+When any required file is missing, the script downloads the model files, including the MTP drafter, with `hf download`.
+The script does not stop other servers.
+Download steps are in
 [launchers/mistral-5-nemochonk/README.md](launchers/mistral-5-nemochonk/README.md).
 
 ## Testing OpenAI-Compatible Endpoints

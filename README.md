@@ -15,8 +15,10 @@ cd /home/saumen/workspace/github/ggml-org
 bash /path/to/llama-server-launcher/compiler.sh
 ```
 
-This clones/checks out llama.cpp at a configurable tag (default `v1.0.0`), builds with CUDA, and copies binaries into
-the source tree. The build output path is printed on success.
+The script checks out llama.cpp at a configurable tag. The default tag is `b13465`.
+Tag `b13465` is the first release tag with NemoChonk support. Tag `v1.2.0` predates it.
+The script builds with CUDA and copies binaries into the source tree. The script prints the build output path on
+  success.
 
 Alternatively, use a pre-built `llama-server` binary from a llama.cpp release.
 
@@ -50,18 +52,24 @@ Run one of the launcher scripts below to start `llama-server` with pre-configure
 | `./launcher-qwen-hybrid.sh` | Hybrid — Qwen3.6 + Qwen3.8 in one server (two presets) | 8888 |
 | `./launcher-qwen3.5-122b-a10b.sh` | Qwen3.5-122B-A10B MTP — NT preset (Q4_K_XL quantization) | 8081 |
 | `./launcher-inkling-2-mini.sh` | Inkling 2 Mini — UD-Q8_K_XL and UD-Q4_K_XL presets | 8888 |
+| `./launcher-mistral-5-nemochonk.sh` | Mistral 5 Nano (NemoChonk 95B) — UD-Q4_K_XL preset, custom tool template | 8890 |
 
-The Qwen3.6, Qwen3.8, hybrid, and Inkling launchers load settings from an INI preset catalog. The Qwen3.5-122B launcher
-passes all settings as command-line flags instead. All five launchers run on `0.0.0.0`, use flash attention, continuous
-batching, the Jinja chat template, and full GPU offload. The INI launchers also emit Prometheus metrics (`--metrics`).
-Logs go to `/tmp/YYYY-MM-DD-llama-<model>/<name>.log`.
+The Qwen3.6, Qwen3.8, hybrid, Inkling, and Mistral 5 NemoChonk launchers load settings from an INI preset catalog.
+The Qwen3.5-122B launcher passes all settings as command-line flags instead.
+All six launchers bind `0.0.0.0`, use flash attention, continuous batching, the Jinja chat template, and full GPU
+  offload.
+The five INI launchers emit Prometheus metrics (`--metrics`). The Qwen3.5-122B launcher does not.
+Four launchers pass `--image-min-tokens 1024`: Qwen3.6, Qwen3.8, hybrid, and Mistral 5 NemoChonk.
+The NemoChonk launcher also passes `--reasoning-preserve` and a custom `--chat-template-file` (vendored
+  `nemochonk_tools.jinja`).
+See the NemoChonk section below. Logs go to `/tmp/YYYY-MM-DD-llama-<model>/<name>.log`.
 
 ## Expected Workspace Structure
 
 ```text
 llama-server-launcher/
 ├── .env.launcher.example          # Template — copy to .env.launcher and set LLAMA_SERVER_BIN
-├── .env.launcher                  # Git-ignored; your actual server binary path
+├── .env.launcher                  # Git-ignored. Your actual server binary path.
 ├── .gitignore                     # Ignores .env.launcher
 ├── .markdownlint.json             # Markdown lint configuration (line length 120)
 ├── AGENTS.md                      # Developer/AI guidelines
@@ -71,6 +79,7 @@ llama-server-launcher/
 ├── launcher-qwen-hybrid.sh        # Start hybrid Qwen3.6+Qwen3.8 server (port 8888)
 ├── launcher-qwen3.5-122b-a10b.sh  # Start Qwen3.5-122B-A10B MTP server (port 8081, CLI flags only)
 ├── launcher-inkling-2-mini.sh     # Start Inkling 2 Mini server (port 8888, two presets)
+├── launcher-mistral-5-nemochonk.sh  # Start Mistral 5 NemoChonk server (port 8890, UD-Q4_K_XL)
 ├── compiler.sh                    # Build llama.cpp from source on DGX Spark
 │
 ├── launchers/                     # Preset directories — INI configs + dev docs
@@ -87,9 +96,15 @@ llama-server-launcher/
 │   │   ├── qwen3.8-catalog.ini    # Qwen3.8-27B preset catalog (single expert preset)
 │   │   └── README.md              # Dev memory: preset values, per-mode settings
 │   │
-│   └── inkling-2-mini/
-│       ├── inkling-2-mini-catalog.ini  # Two Inkling 2 Mini presets (UD-Q8_K_XL, UD-Q4_K_XL)
-│       └── README.md              # Dev memory: binary, DSpark, paths
+│   ├── inkling-2-mini/
+│   │   ├── inkling-2-mini-catalog.ini  # Two Inkling 2 Mini presets (UD-Q8_K_XL, UD-Q4_K_XL)
+│   │   └── README.md              # Dev memory: binary, DSpark, paths
+│   │
+│   └── mistral-5-nemochonk/
+│       ├── mistral-5-nemochonk-catalog.ini  # Single UD-Q4_K_XL preset
+│       ├── nemochonk_tools.jinja  # Vendored custom chat template (NielsRogge)
+│       ├── README.md              # Dev memory: template, MTP, paths
+│       └── .env.launcher          # Sources base .env.launcher, overrides LLAMA_SERVER_BIN (b13465 build)
 ```
 
 ## Qwen3.6 Model Routing (MoE 35B-A3B)
@@ -156,9 +171,9 @@ Install steps are in [launchers/inkling-2-mini/README.md](launchers/inkling-2-mi
 Source: [23 Nov update](https://unsloth.ai/docs/models/inkling-2-mini#id-23rd-november-update).
 The DGX Spark asset is on [the DGX Spark tab](https://unsloth.ai/docs/models/inkling-2-mini#dgx-spark).
 
-Run the download on DGX Spark before you start the launcher. The preset paths are absolute. A download without the
-drafter file fails at start. Unsloth replaced these GGUF files on 23 Nov 2026. If the local files are older than
-that date, download them again.
+Before you start the launcher, run the download on DGX Spark. The preset paths are absolute.
+A download without the drafter file fails at start. Unsloth replaced these GGUF files on 23 Nov 2026.
+If the local files are older than that date, download them again.
 
 ```bash
 hf download unsloth/Inkling-2-Mini-GGUF \
@@ -172,10 +187,34 @@ hf download unsloth/Inkling-2-Mini-GGUF \
 Do not download the `Mainline_Support` files. Do not download the `dspark/` BF16 drafter. The catalog uses the root
 `Q8_0` drafter.
 
+## Mistral 5 Nano (NemoChonk 95B)
+
+`./launcher-mistral-5-nemochonk.sh` starts one Mistral 5 Nano (NemoChonk-Nano-95B-A7B) server on port 8890 with a
+single UD-Q4_K_XL preset (53.38 GB, ~64 GB memory). Sampling follows Mistral for all reasoning efforts:
+`temperature=1.0`, `top-p=1.0`, `top-k=0`, `min-p=0.005`. Reasoning effort (`low`/`high`/`max`, default `high`) is
+set via `chat-template-kwargs` in the catalog, not via `reasoning`.
+
+| Preset | Alias | Quantization |
+| --- | --- | --- |
+| UD-Q4_K_XL | `mistral-5-nano` | UD-Q4_K_XL (2 shards) |
+
+The launcher passes `--reasoning-preserve` and a custom `--chat-template-file`. The file is the vendored
+`launchers/mistral-5-nemochonk/nemochonk_tools.jinja`. NielsRogge wrote the tool-aware template.
+The repo patches the template locally so it emits `[THINK]…[/THINK]` from `reasoning_content`.
+The upstream version drops `reasoning_content`. The upstream version makes `--reasoning-preserve` a no-op.
+See the dev README. MTP speculation uses the separate Q8_0 drafter
+(`mtp-NemoChonk-Nano-95B-A7B-Preview-Q8_0.gguf`). The catalog sets `spec-type=draft-mtp` and `spec-draft-n-max=1`.
+The script sources only `launchers/mistral-5-nemochonk/.env.launcher`. That file sources the base `.env.launcher`.
+The file overrides `LLAMA_SERVER_BIN` with the `2026-12-24-b13465` build (mainline).
+When any required file is missing, the script downloads the model files with `hf download`. The script does not stop
+  other servers.
+Download steps and template provenance are in
+[launchers/mistral-5-nemochonk/README.md](launchers/mistral-5-nemochonk/README.md).
+
 ## Testing OpenAI-Compatible Endpoints
 
 After launching a server, test its endpoints with `curl`. Replace `PORT` with the actual port. Qwen3.6 runs on 8036.
-Qwen3.8, hybrid, and Inkling 2 Mini run on 8888. Qwen3.5-122B runs on 8081.
+Qwen3.8, hybrid, and Inkling 2 Mini run on 8888. Mistral 5 NemoChonk runs on 8890. Qwen3.5-122B runs on 8081.
 
 ### Chat Completions
 
@@ -199,5 +238,5 @@ curl http://localhost:PORT/v1/models
 
 ---
 
-_Note: The docs-sync skill manages this directory. Read this note before you edit the files by hand. Manual edits can
-conflict with system-managed files._
+_Note: The docs-sync skill manages this directory. Before you edit these files by hand, read this note.
+Manual edits can conflict with system-managed files._

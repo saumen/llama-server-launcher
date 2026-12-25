@@ -3,7 +3,10 @@
 set -euo pipefail
 
 # Configuration ---------------------------------------------------------- #
-LLAMA_CPP_TAG="${LLAMA_CPP_TAG:-v1.0.0}"
+# First release tag with NemoChonk support (PR #35028, merged 2026-12-17) is
+# b13465 (2026-12-18); v1.2.0 (2026-12-16) predates it. Later `master` builds
+# also work. Override with a tag, SHA, or branch.
+LLAMA_CPP_TAG="${LLAMA_CPP_TAG:-b13465}"
 BASE_DIR="${HOME}/workspace/github/ggml-org"
 
 # Ensure CUDA is on PATH (not set in SSH login by default)
@@ -26,9 +29,16 @@ cd "${build_dir}" || {
 # Clone / checkout llama.cpp --------------------------------------------- #
 if [ -d "llama.cpp/.git" ]; then
     cd llama.cpp
-    git fetch --tags
-    git checkout "${LLAMA_CPP_TAG}" || {
-        echo "Error: git checkout ${LLAMA_CPP_TAG} failed"; exit 1; }
+    git fetch --all --tags --prune
+    # Branch refs (e.g. master): reset the local branch to origin/, or checkout
+    # reuses the stale local branch. Tags/SHAs have no origin/<ref>: plain checkout.
+    if [ "${LLAMA_CPP_TAG}" != "HEAD" ] && git show-ref --verify --quiet "refs/remotes/origin/${LLAMA_CPP_TAG}"; then
+        git checkout -B "${LLAMA_CPP_TAG}" "origin/${LLAMA_CPP_TAG}" || {
+            echo "Error: git checkout ${LLAMA_CPP_TAG} failed"; exit 1; }
+    else
+        git checkout "${LLAMA_CPP_TAG}" || {
+            echo "Error: git checkout ${LLAMA_CPP_TAG} failed"; exit 1; }
+    fi
     cd ..
 else
     git clone https://github.com/ggml-org/llama.cpp || {

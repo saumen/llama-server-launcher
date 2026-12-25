@@ -1,4 +1,5 @@
 .env.launcher
+!launchers/mistral-5-nemochonk/.env.launcher
 backup
 docs
 
